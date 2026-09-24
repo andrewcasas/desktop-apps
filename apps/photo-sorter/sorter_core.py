@@ -1,0 +1,100 @@
+"""Core logic for Photo Sorter (no GUI dependencies).
+
+Kept separate from the Tkinter UI so the sorting logic can be
+unit-tested headlessly and reused. Pure stdlib.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+# Image formats we handle (matched case-insensitively).
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
+
+
+def scan_images(folder) -> list[str]:
+    """Return the alphabetically-sorted filenames of images directly in `folder`.
+
+    Non-recursive: only files directly inside `folder`, never its subfolders.
+    Hidden files (names starting with ".") are skipped.
+    """
+    folder = Path(folder)
+    return sorted(
+        entry.name
+        for entry in folder.iterdir()
+        if entry.is_file()
+        and not entry.name.startswith(".")
+        and entry.suffix.lower() in IMAGE_EXTENSIONS
+    )
+
+
+def detect_subfolders(folder) -> list[str]:
+    """Return the alphabetically-sorted names of visible subfolders in `folder`.
+
+    Hidden folders (names starting with "."), such as the app's own ``.trash``
+    folder, are excluded so they never become sorting targets.
+    """
+    folder = Path(folder)
+    return sorted(
+        entry.name
+        for entry in folder.iterdir()
+        if entry.is_dir() and not entry.name.startswith(".")
+    )
+
+
+def build_keymap(subfolders: list[str]) -> tuple[dict[str, str], list[tuple]]:
+    """Map a single keypress to a destination subfolder.
+
+    Uses the first character (letter or digit) of each subfolder name,
+    lowercased. Returns ``(keymap, conflicts)`` where:
+
+    * ``keymap``    = ``{char: folder_name}`` for all non-conflicting folders
+    * ``conflicts`` = list of ``(char, winner, loser)`` for folders that
+      collide on the same first character (the alphabetically-earlier name wins).
+    """
+    keymap: dict[str, str] = {}
+    conflicts: list[tuple] = []
+    for name in subfolders:
+        if not name:
+            continue
+        key = name[0].lower()
+        if not key.isalnum():
+            continue
+        if key in keymap:
+            conflicts.append((key, keymap[key], name))
+        else:
+            keymap[key] = name
+    return keymap, conflicts
+
+
+def unique_destination(path) -> Path:
+    """Return ``path``, or a sibling with ``_1``/``_2``/... appended if it exists."""
+    path = Path(path)
+    if not path.exists():
+        return path
+    stem = path.stem
+    suffix = path.suffix
+    for i in range(1, 10000):
+        candidate = path.with_name(f"{stem}_{i}{suffix}")
+        if not candidate.exists():
+            return candidate
+    raise FileExistsError(f"Could not find a free name for {path}")
+
+
+def move_file(src, dst_folder) -> str:
+    """Move ``src`` into ``dst_folder``, avoiding filename collisions.
+
+    Returns the actual destination path the file ended up at (as a string),
+    which may differ from ``src.name`` if a same-named file already existed.
+    """
+    src = Path(src)
+    dst_folder = Path(dst_folder)
+    dst = unique_destination(dst_folder / src.name)
+    shutil.move(str(src), str(dst))
+    return str(dst)
+
+
+def move_file_back(dst, src) -> None:
+    """Move ``dst`` back to ``src`` (used by undo)."""
+    shutil.move(str(dst), str(src))
