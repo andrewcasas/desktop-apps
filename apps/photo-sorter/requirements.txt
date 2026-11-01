@@ -1,1 +1,3 @@
 Pillow>=9.1
+# Optional — only needed to display HEIC/HEIF photos:
+# pillow-heif

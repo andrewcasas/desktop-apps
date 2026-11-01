@@ -2,7 +2,8 @@
 """Photo Sorter — single-keypress photo sorting for Linux Mint.
 
 Built to minimise hand/wrist strain: every action is one keypress.
-Sort photos from a source folder into its subfolders, then undo with ``u``.
+Sort photos (and videos) from a source folder into its subfolders, then undo
+with ``u``. Photos in subfolders are found recursively.
 
 Usage:
     python3 photo_sorter.py
@@ -10,7 +11,6 @@ Usage:
 
 from __future__ import annotations
 
-import bisect
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox
@@ -32,6 +32,12 @@ except ImportError:
         "On Linux Mint, install it with:\n"
         "  sudo apt install -y python3-pil.imagetk python3-tk"
     )
+
+# Optional: register HEIC/HEIF support. Graceful no-op if not installed.
+try:
+    import pillow_heif  # noqa: F401
+except Exception:
+    pass
 
 import sorter_core
 
@@ -81,10 +87,11 @@ def _set_app_icon(root):
 
 
 class FolderBrowser(tk.Toplevel):
-    """A dark, large folder chooser that shows folders AND image files."""
+    """A dark, large folder chooser that shows folders AND image/video files."""
 
-    def __init__(self, master, initial_dir=None):
+    def __init__(self, master, on_done=None, initial_dir=None):
         super().__init__(master)
+        self.on_done = on_done
         self.selected: str | None = None
         self.current = Path(initial_dir) if initial_dir else Path.home()
         self._dirs: list[Path] = []
@@ -145,7 +152,7 @@ class FolderBrowser(tk.Toplevel):
                 self.listbox.itemconfig("end", foreground=ACCENT)
                 self._dirs.append(p)
             elif (p.is_file() and not p.name.startswith(".")
-                  and p.suffix.lower() in sorter_core.IMAGE_EXTENSIONS):
+                  and p.suffix.lower() in sorter_core.SCAN_EXTENSIONS):
                 self.listbox.insert("end", p.name)
                 self._files.append(p)
 
@@ -169,24 +176,34 @@ class FolderBrowser(tk.Toplevel):
     def select(self):
         self.selected = str(self.current)
         self.destroy()
+        if self.on_done:
+            self.on_done(self.selected)
 
     def cancel(self):
         self.selected = None
         self.destroy()
+        if self.on_done:
+            self.on_done(self.selected)
 
 
 class PhotoSorterApp:
-    def __init__(self, root: tk.Tk, folder: str):
+    def __init__(self, root: tk.Tk, folder: str, images=None, on_back=None):
         self.root = root
         self.folder = Path(folder)
+        self.on_back = on_back
 
-        self.images = sorter_core.scan_images(self.folder)
+        if images is None:
+            images = sorter_core.scan_images(self.folder, include_videos=True)
+        self.images = list(images)
         if not self.images:
             messagebox.showinfo(
                 "Photo Sorter",
-                "No JPG or PNG images found in:\n\n" + str(self.folder),
+                "No photos or videos found in:\n\n" + str(self.folder),
             )
-            self.root.destroy()
+            if self.on_back:
+                self.on_back()
+            else:
+                self.root.destroy()
             return
 
         subfolders = sorter_core.detect_subfolders(self.folder)
@@ -202,12 +219,14 @@ class PhotoSorterApp:
                 self.reserved_conflicts.append((key, self.keymap.pop(key)))
 
         self.index = 0
-        self.undo_info: tuple[str, str] | None = None  # (original_path, moved_path)
+        # (relative_path, original_absolute_path, moved_absolute_path)
+        self.undo_info: tuple | None = None
         self._orig = None
         self._photo = None
         self.zoom = 1.0
         self.offset_x = 0
         self.offset_y = 0
+        self._root_binds: list[str] = []
 
         self._build_ui()
         self._bind_keys()
@@ -221,47 +240,72 @@ class PhotoSorterApp:
         self.root.configure(bg=BG)
         self.root.geometry("1000x800")
 
-        self.root.grid_rowconfigure(1, weight=1)
+        # Build everything inside a container frame so the "Back" button can
+        # tear the whole sorter down cleanly and return to the folder browser.
+        self.container = tk.Frame(self.root, bg=BG)
+        self.container.grid(row=0, column=0, sticky="nsew")
+        self.root.grid_rowconfigure(0, weight=1)
         self.root.grid_columnconfigure(0, weight=1)
+        self.container.grid_rowconfigure(1, weight=1)
+        self.container.grid_columnconfigure(0, weight=1)
 
-        self.top_label = tk.Label(self.root, bg=BG, fg=FG, anchor="w",
+        self.top_label = tk.Label(self.container, bg=BG, fg=FG, anchor="w",
                                   font=("TkDefaultFont", 12))
         self.top_label.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 4))
 
-        self.canvas = tk.Canvas(self.root, bg=BG, highlightthickness=0)
+        self.canvas = tk.Canvas(self.container, bg=BG, highlightthickness=0)
         self.canvas.grid(row=1, column=0, sticky="nsew", padx=12, pady=4)
 
-        self.legend_label = tk.Label(self.root, bg=BG, fg=ACCENT, anchor="w",
+        self.legend_label = tk.Label(self.container, bg=BG, fg=ACCENT, anchor="w",
                                      justify="left", font=("TkDefaultFont", 11))
         self.legend_label.grid(row=2, column=0, sticky="ew", padx=12, pady=(4, 2))
 
-        self.button_frame = tk.Frame(self.root, bg=BG)
+        self.button_frame = tk.Frame(self.container, bg=BG)
         self.button_frame.grid(row=3, column=0, sticky="ew", padx=12, pady=(2, 10))
+        _dark_button(self.button_frame, "Back", self._go_back).pack(side="left", padx=(0, 6))
         _dark_button(self.button_frame, "Delete", self._delete_current,
-                     bg=DANGER_BG, active=DANGER_ACTIVE).pack(side="left", padx=(0, 6))
+                     bg=DANGER_BG, active=DANGER_ACTIVE).pack(side="left", padx=6)
         _dark_button(self.button_frame, "Undo", self.undo).pack(side="left", padx=6)
 
     def _bind_keys(self):
-        self.root.bind("<Right>", lambda e: self.step(1))
-        self.root.bind("<Left>", lambda e: self.step(-1))
-        self.root.bind("u", lambda e: self.undo())
-        self.root.bind("U", lambda e: self.undo())
-        self.root.bind("<Delete>", lambda e: self._delete_current())
-        self.root.bind("<Escape>", lambda e: self.root.destroy())
-        self.root.bind("<Configure>", lambda e: self._render())
+        def bind(seq, handler):
+            self.root.bind(seq, handler)
+            self._root_binds.append(seq)
+
+        bind("<Right>", lambda e: self.step(1))
+        bind("<Left>", lambda e: self.step(-1))
+        bind("u", lambda e: self.undo())
+        bind("U", lambda e: self.undo())
+        bind("<Delete>", lambda e: self._delete_current())
+        bind("<Escape>", lambda e: self.root.destroy())
+        bind("<Configure>", lambda e: self._render())
         # Zoom (mouse wheel + keys) and pan (drag).
         self.canvas.bind("<Button-4>", lambda e: self._zoom(ZOOM_STEP))
         self.canvas.bind("<Button-5>", lambda e: self._zoom(1.0 / ZOOM_STEP))
-        self.root.bind("<plus>", lambda e: self._zoom(ZOOM_STEP))
-        self.root.bind("<equal>", lambda e: self._zoom(ZOOM_STEP))
-        self.root.bind("<minus>", lambda e: self._zoom(1.0 / ZOOM_STEP))
-        self.root.bind("0", lambda e: self._reset_zoom())
+        bind("<plus>", lambda e: self._zoom(ZOOM_STEP))
+        bind("<equal>", lambda e: self._zoom(ZOOM_STEP))
+        bind("<minus>", lambda e: self._zoom(1.0 / ZOOM_STEP))
+        bind("0", lambda e: self._reset_zoom())
         self.canvas.bind("<ButtonPress-1>", self._pan_start)
         self.canvas.bind("<B1-Motion>", self._pan_move)
         for key, folder_name in self.keymap.items():
             handler = self._make_key_handler(key)
-            self.root.bind(key, handler)
-            self.root.bind(key.upper(), handler)
+            bind(key, handler)
+            bind(key.upper(), handler)
+
+    def _unbind_keys(self):
+        for seq in self._root_binds:
+            try:
+                self.root.unbind(seq)
+            except Exception:
+                pass
+
+    def _go_back(self):
+        """Tear down the sorter and return to the folder browser."""
+        self._unbind_keys()
+        self.container.destroy()
+        if self.on_back:
+            self.on_back()
 
     def _make_key_handler(self, key: str):
         def handler(event=None):
@@ -282,7 +326,11 @@ class PhotoSorterApp:
         if not self.images:
             self._show_empty()
             return
-        path = self.folder / self.images[self.index]
+        rel = self.images[self.index]
+        path = self.folder / rel
+        if path.suffix.lower() in sorter_core.VIDEO_EXTENSIONS:
+            self._show_video(rel)
+            return
         try:
             with Image.open(path) as im:
                 # Respect EXIF orientation so portrait photos show right-side up.
@@ -294,7 +342,7 @@ class PhotoSorterApp:
             self.canvas.create_text(
                 self.canvas.winfo_width() // 2,
                 self.canvas.winfo_height() // 2,
-                text=f"Could not open:\n{path.name}",
+                text=f"Could not open:\n{rel}",
                 fill=FG, justify="center",
             )
             self._update_top()
@@ -304,6 +352,23 @@ class PhotoSorterApp:
         self.offset_x = 0
         self.offset_y = 0
         self._render()
+        self._update_top()
+
+    def _show_video(self, rel):
+        """Show a placeholder for a video file (no preview available)."""
+        self._orig = None
+        self._photo = None
+        self.zoom = 1.0
+        self.offset_x = 0
+        self.offset_y = 0
+        self.canvas.delete("all")
+        self.canvas.create_text(
+            self.canvas.winfo_width() // 2,
+            self.canvas.winfo_height() // 2,
+            text=f"Video file\n\n{rel}\n\n"
+                 "Sort with a letter key, or Del to delete",
+            fill=FG, justify="center", font=("TkDefaultFont", 14),
+        )
         self._update_top()
 
     def _show_empty(self):
@@ -384,15 +449,18 @@ class PhotoSorterApp:
     def _move_to(self, folder_name: str):
         if not self.images:
             return
-        filename = self.images[self.index]
-        src = self.folder / filename
+        rel = self.images[self.index]
+        src = self.folder / rel
         dst_folder = self.folder / folder_name
+        if src.parent == dst_folder:
+            self._flash(f"Already in {folder_name}")
+            return
         try:
             dst = sorter_core.move_file(src, dst_folder)
         except Exception as exc:
             messagebox.showerror("Photo Sorter", f"Could not move file:\n{exc}")
             return
-        self.undo_info = (str(src), dst)
+        self.undo_info = (rel, str(src), dst)
         # Remove from list; keep index stable (now points at the next image).
         self.images.pop(self.index)
         if self.index >= len(self.images):
@@ -403,8 +471,8 @@ class PhotoSorterApp:
         """Move the current photo into the hidden .trash folder (undo-able)."""
         if not self.images:
             return
-        filename = self.images[self.index]
-        src = self.folder / filename
+        rel = self.images[self.index]
+        src = self.folder / rel
         trash = self.folder / TRASH_DIR
         trash.mkdir(exist_ok=True)
         try:
@@ -412,7 +480,7 @@ class PhotoSorterApp:
         except Exception as exc:
             messagebox.showerror("Photo Sorter", f"Could not delete file:\n{exc}")
             return
-        self.undo_info = (str(src), dst)
+        self.undo_info = (rel, str(src), dst)
         self.images.pop(self.index)
         if self.index >= len(self.images):
             self.index = len(self.images) - 1
@@ -422,7 +490,7 @@ class PhotoSorterApp:
         if self.undo_info is None:
             self._flash("Nothing to undo")
             return
-        src, dst = self.undo_info
+        rel, src, dst = self.undo_info
         self.undo_info = None
         try:
             if Path(dst).exists():
@@ -432,10 +500,10 @@ class PhotoSorterApp:
         except Exception as exc:
             messagebox.showerror("Photo Sorter", f"Could not undo:\n{exc}")
             return
-        # Reinsert the filename at its correct sorted position and jump to it.
-        filename = Path(src).name
-        bisect.insort(self.images, filename)
-        self.index = self.images.index(filename)
+        # Reinsert the path at its correct sorted position and jump to it.
+        self.images.append(rel)
+        self.images.sort(key=str.lower)
+        self.index = self.images.index(rel)
         self._show_current()
 
     # ----------------------------------------------------------------- status
@@ -443,8 +511,8 @@ class PhotoSorterApp:
     def _update_top(self):
         if not self.images:
             return
-        filename = self.images[self.index]
-        self.top_label.config(text=f"{filename}   ({self.index + 1} of {len(self.images)})")
+        rel = self.images[self.index]
+        self.top_label.config(text=f"{rel}   ({self.index + 1} of {len(self.images)})")
         self._update_legend()
 
     def _update_legend(self):
@@ -477,16 +545,29 @@ def main():
     root = tk.Tk(className="PhotoSorter")
     root.withdraw()  # hide the empty main window while we pick a folder
     _set_app_icon(root)
-    browser = FolderBrowser(root)
-    root.wait_window(browser)  # block until the browser is closed
-    folder = browser.selected
-    if not folder:
-        root.destroy()
-        return
-    PhotoSorterApp(root, folder)
-    root.deiconify()
-    # Maximise (fills the screen but keeps the title bar with minimise/close).
-    root.after(0, lambda: root.attributes("-zoomed", True))
+
+    def show_browser():
+        root.withdraw()
+        FolderBrowser(root, on_done=on_folder_chosen)
+
+    def on_folder_chosen(folder):
+        if not folder:
+            root.destroy()
+            return
+        images = sorter_core.scan_images(folder, include_videos=True)
+        if not images:
+            messagebox.showinfo(
+                "Photo Sorter",
+                "No photos or videos found in:\n\n" + str(folder),
+            )
+            show_browser()
+            return
+        PhotoSorterApp(root, folder, images=images, on_back=show_browser)
+        root.deiconify()
+        # Maximise (fills the screen but keeps the title bar with minimise/close).
+        root.after(0, lambda: root.attributes("-zoomed", True))
+
+    show_browser()
     root.mainloop()
 
 

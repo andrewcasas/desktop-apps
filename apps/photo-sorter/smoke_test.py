@@ -31,7 +31,7 @@ try:
 
     root = tk.Tk()
 
-    # --- FolderBrowser: shows folders + image files, hides hidden/non-image ---
+    # --- FolderBrowser: shows folders + image/video files, hides hidden/non-media ---
     fb = photo_sorter.FolderBrowser(root, initial_dir=str(tmp))
     fb.update()
     items = list(fb.listbox.get(0, "end"))
@@ -45,7 +45,7 @@ try:
     assert fb.selected == str(tmp), fb.selected
     print("FolderBrowser: OK")
 
-    # --- PhotoSorterApp ---
+    # --- PhotoSorterApp (top-level images) ---
     root.geometry("900x700")
     app = photo_sorter.PhotoSorterApp(root, str(tmp))
     root.update()
@@ -100,7 +100,44 @@ try:
     assert list((tmp / ".trash").iterdir()) == []
     print("delete + undo: OK")
 
+    # --- Back button: tears down the sorter and fires on_back ---
+    back_called = []
+    app.on_back = lambda: back_called.append(True)
+    app._go_back()
+    assert back_called == [True], back_called
+    assert not app.container.winfo_exists(), "container should be destroyed"
+    print("back button: OK")
+
     root.destroy()
+
+    # --- Recursive scan + videos (fresh root + folder) ---
+    tmp2 = Path(tempfile.mkdtemp(prefix="photosorter_smoke2_"))
+    (tmp2 / "trip" / "landers").mkdir(parents=True)
+    Image.new("RGB", (60, 60), (0, 0, 255)).save(tmp2 / "trip" / "landers" / "deep.jpg")
+    Image.new("RGB", (60, 60), (0, 255, 0)).save(tmp2 / "trip" / "top.jpg")
+    (tmp2 / "trip" / "clip.mp4").write_bytes(b"fake video")
+
+    root2 = tk.Tk()
+    root2.geometry("800x600")
+    app2 = photo_sorter.PhotoSorterApp(root2, str(tmp2 / "trip"))
+    root2.update()
+    print("recursive images:", app2.images)
+    assert app2.images == ["clip.mp4", "landers/deep.jpg", "top.jpg"], app2.images
+
+    # Video -> placeholder, no crash, no image object.
+    app2.index = app2.images.index("clip.mp4")
+    app2._show_current()
+    assert app2._photo is None and app2._orig is None, "video should have no image"
+
+    # Nested image -> actually renders.
+    app2.index = app2.images.index("landers/deep.jpg")
+    app2._show_current()
+    assert app2._photo is not None, "nested image did not render"
+    print("recursive scan + videos: OK")
+
+    root2.destroy()
+    shutil.rmtree(tmp2, ignore_errors=True)
+
     print("SMOKE TEST PASSED")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

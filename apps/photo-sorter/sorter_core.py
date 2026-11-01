@@ -10,23 +10,39 @@ import shutil
 from pathlib import Path
 
 # Image formats we handle (matched case-insensitively).
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
+IMAGE_EXTENSIONS = {
+    ".jpg", ".jpeg", ".png",
+    ".webp", ".gif", ".bmp", ".tif", ".tiff", ".jfif",
+    ".heic", ".heif",
+}
+
+# Video formats we can sort (no preview — shown as a placeholder, never opened).
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
+
+# Everything the app considers "sortable" (images + videos).
+SCAN_EXTENSIONS = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
 
 
-def scan_images(folder) -> list[str]:
-    """Return the alphabetically-sorted filenames of images directly in `folder`.
+def scan_images(folder, include_videos=False) -> list[str]:
+    """Return sorted relative paths of images under ``folder``, recursively.
 
-    Non-recursive: only files directly inside `folder`, never its subfolders.
-    Hidden files (names starting with ".") are skipped.
+    Looks inside subfolders at any depth. Hidden files and folders (names
+    starting with ``.``), such as the app's own ``.trash`` folder, are skipped.
+    Paths are relative to ``folder`` with POSIX separators, so the GUI can
+    re-join them with ``folder / relpath``.
+
+    With ``include_videos=True``, video files are included too.
     """
     folder = Path(folder)
-    return sorted(
-        entry.name
-        for entry in folder.iterdir()
-        if entry.is_file()
-        and not entry.name.startswith(".")
-        and entry.suffix.lower() in IMAGE_EXTENSIONS
-    )
+    exts = SCAN_EXTENSIONS if include_videos else IMAGE_EXTENSIONS
+    results = []
+    for entry in folder.rglob("*"):
+        rel = entry.relative_to(folder)
+        if any(part.startswith(".") for part in rel.parts):
+            continue
+        if entry.is_file() and entry.suffix.lower() in exts:
+            results.append(rel.as_posix())
+    return sorted(results, key=str.lower)
 
 
 def detect_subfolders(folder) -> list[str]:

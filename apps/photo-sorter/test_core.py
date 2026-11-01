@@ -23,15 +23,43 @@ class TestCore(unittest.TestCase):
 
     def test_scan_images_case_insensitive_and_sorted(self):
         self._touch("b.PNG", "a.jpg", "c.JPEG", "note.txt", "sub/inside.jpg")
-        self.assertEqual(sorter_core.scan_images(self.tmp), ["a.jpg", "b.PNG", "c.JPEG"])
+        self.assertEqual(
+            sorter_core.scan_images(self.tmp),
+            ["a.jpg", "b.PNG", "c.JPEG", "sub/inside.jpg"],
+        )
 
     def test_scan_images_skips_hidden(self):
         self._touch("a.jpg", ".hidden.jpg", ".DS_Store", "b.png")
         self.assertEqual(sorter_core.scan_images(self.tmp), ["a.jpg", "b.png"])
 
-    def test_scan_is_non_recursive(self):
-        self._touch("top.jpg", "sub/nested.png")
-        self.assertEqual(sorter_core.scan_images(self.tmp), ["top.jpg"])
+    def test_scan_is_recursive(self):
+        self._touch("top.jpg", "sub/nested.png", "sub/deeper/third.gif")
+        self.assertEqual(
+            sorter_core.scan_images(self.tmp),
+            ["sub/deeper/third.gif", "sub/nested.png", "top.jpg"],
+        )
+
+    def test_scan_skips_hidden_dirs(self):
+        self._touch("a.jpg", ".trash/x.jpg", "sub/.git/y.jpg", "sub/keep.jpg")
+        self.assertEqual(sorter_core.scan_images(self.tmp), ["a.jpg", "sub/keep.jpg"])
+
+    def test_scan_new_formats(self):
+        self._touch("a.webp", "b.gif", "c.bmp", "d.tiff", "e.heic", "f.jfif")
+        self.assertEqual(
+            sorter_core.scan_images(self.tmp),
+            ["a.webp", "b.gif", "c.bmp", "d.tiff", "e.heic", "f.jfif"],
+        )
+
+    def test_scan_excludes_videos_by_default(self):
+        self._touch("a.jpg", "b.mp4", "c.png", "d.mov")
+        self.assertEqual(sorter_core.scan_images(self.tmp), ["a.jpg", "c.png"])
+
+    def test_scan_includes_videos_when_asked(self):
+        self._touch("a.jpg", "b.mp4", "c.png", "d.mov")
+        self.assertEqual(
+            sorter_core.scan_images(self.tmp, include_videos=True),
+            ["a.jpg", "b.mp4", "c.png", "d.mov"],
+        )
 
     def test_detect_subfolders(self):
         self._touch("a.jpg", "spanish/x", "medical/y", "misc/z")
@@ -75,6 +103,15 @@ class TestCore(unittest.TestCase):
         (dst_folder / "a.jpg").write_bytes(b"already here")
         moved = sorter_core.move_file(self.tmp / "a.jpg", dst_folder)
         self.assertEqual(Path(moved), dst_folder / "a_1.jpg")
+
+    def test_move_file_nested_source(self):
+        self._touch("sub/a.jpg")
+        dst_folder = self.tmp / "spanish"
+        dst_folder.mkdir()
+        moved = sorter_core.move_file(self.tmp / "sub" / "a.jpg", dst_folder)
+        self.assertEqual(Path(moved), dst_folder / "a.jpg")
+        self.assertFalse((self.tmp / "sub" / "a.jpg").exists())
+        self.assertTrue((dst_folder / "a.jpg").exists())
 
     def test_undo_roundtrip(self):
         self._touch("a.jpg")

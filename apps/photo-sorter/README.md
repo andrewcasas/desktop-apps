@@ -1,17 +1,24 @@
 # Photo Sorter
 
-A lightweight Linux desktop app that lets you sort photos into subfolders with
-**one keypress each** — built to minimise hand and wrist strain.
+A lightweight Linux desktop app that lets you sort photos and videos into
+subfolders with **one keypress each** — built to minimise hand and wrist strain.
 
 Point it at a folder, tap the arrow keys to look through your photos, and press
 the first letter of a subfolder's name to file the current photo there. Press
-`u` to undo the last move.
+`u` to undo the last move. Photos inside subfolders are found automatically.
 
 ## Features
 
 * **Dark mode** throughout
+* **Recursive scanning** — finds photos (and videos) inside subfolders at any
+  depth, not just the top level
 * **Portrait photos show upright** (EXIF orientation respected)
-* **Opens maximised** — fills the screen, but keeps a normal title bar (minimise / close) and stays resizable
+* **Videos** (`.mp4`, `.mov`, …) are included and sortable — shown as a
+  filename placeholder (no video preview)
+* **Back button** (lower-left) — return to the folder browser to pick a
+  different folder
+* **Opens maximised** — fills the screen, but keeps a normal title bar
+  (minimise / close) and stays resizable
 * **Built-in folder browser** — shows your photo files (not just folders)
 * **Delete** button and key (moves to a hidden `.trash` folder — recoverable)
 * **Wrap-around navigation** — arrows loop from last to first and back
@@ -23,6 +30,7 @@ the first letter of a subfolder's name to file the current photo there. Press
 * Linux (built for Linux Mint, but any desktop with Python + Tk works)
 * Python 3.8+
 * Pillow (image loading + EXIF orientation handling)
+* *(optional)* `pillow-heif` — only needed to display HEIC/HEIF photos
 
 ## Install
 
@@ -47,6 +55,18 @@ Those three are:
 > `python3 -m pip install --user Pillow`
 > (add `--break-system-packages` if pip complains on Mint 22)
 
+### HEIC / HEIF photos (optional)
+
+Modern phones sometimes save photos as `.heic`. To display those, install the
+one extra package:
+
+```bash
+python3 -m pip install --user pillow-heif
+```
+
+Without it, `.heic` files are still *listed* but show as "Could not open".
+(JPG/PNG and the other built-in formats don't need this.)
+
 ## Run
 
 ```bash
@@ -69,7 +89,8 @@ If the icon shows as a generic file, right-click it → **Allow Launching**.
 1. A dark, full-size folder browser opens. Navigate to the folder that holds
    your photos (double-click a folder to open it), then click
    **"Select this folder"**.
-2. The app shows the photos one at a time in alphabetical (≈ date) order.
+2. The app shows the photos one at a time in alphabetical (≈ date) order,
+   including any inside subfolders.
 3. Subfolders of your source folder become sorting targets automatically.
 
 | Key | Action |
@@ -86,6 +107,8 @@ If the icon shows as a generic file, right-click it → **Allow Launching**.
 
 Notes:
 
+* **Back** — the lower-left **Back** button returns you to the folder browser
+  so you can pick a different folder without restarting.
 * **Delete is recoverable** — deleted photos go into a hidden `.trash` folder
   inside the source folder (not gone forever). Undo (`u`) brings the last one
   back, or you can empty `.trash` yourself to free space.
@@ -93,11 +116,10 @@ Notes:
   letter or number — e.g. `spanish`, `medical`, `misc` work great. If two folders
   share a first letter, only one gets the shortcut and the app warns you.
 
-## What it does *not* do (v1)
+## What it does *not* do
 
 * Edit, rotate, or rename photos (it *does* auto-orient them for display)
-* Handle HEIC or other formats (JPG/PNG only)
-* Look inside subfolders (source-folder images only)
+* Preview videos (they're shown as a filename placeholder — still sortable/deletable)
 * Multi-level undo (single-level only)
 
 ## Project layout
