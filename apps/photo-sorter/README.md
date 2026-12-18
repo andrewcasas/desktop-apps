@@ -21,6 +21,10 @@ the first letter of a subfolder's name to file the current photo there. Press
   (minimise / close) and stays resizable
 * **Built-in folder browser** — shows your photo files (not just folders)
 * **Delete** button and key (moves to a hidden `.trash` folder — recoverable)
+* **Rename** — rename the current photo/video in place (button or `F2`); the
+  extension is kept automatically
+* **Copy name** — copy the current file's name to the clipboard (button or
+  `Ctrl+C`)
 * **Wrap-around navigation** — arrows loop from last to first and back
 * One-key sorting, single-key undo
 * **Zoom & pan** — mouse-wheel to zoom, drag to pan around a zoomed photo
@@ -35,9 +39,10 @@ the first letter of a subfolder's name to file the current photo there. Press
 ## Install
 
 ```bash
-# 1. Get the code (if you haven't already cloned it)
-git clone git@github.com:andrewcasas/photo-sorter.git
-cd photo-sorter
+# 1. Get the code (if you haven't already cloned it) — Photo Sorter lives in
+#    the desktop-apps repo, under apps/photo-sorter/
+git clone git@github.com:andrewcasas/desktop-apps.git
+cd desktop-apps/apps/photo-sorter
 
 # 2. Install the three packages it needs (do this once)
 sudo apt install -y python3-pil python3-pil.imagetk python3-tk
@@ -99,6 +104,8 @@ If the icon shows as a generic file, right-click it → **Allow Launching**.
 | First letter/number of a subfolder | Move the photo there, then advance |
 | `Delete` | Move the photo to the hidden `.trash` folder |
 | `u` | Undo the last move or delete |
+| `F2` | Rename the current photo/video |
+| `Ctrl+C` | Copy the current file's name to the clipboard |
 | Mouse wheel | Zoom in / out |
 | Drag | Pan around a zoomed photo |
 | `+` / `−` | Zoom in / out |
@@ -115,10 +122,14 @@ Notes:
 * **Folder naming tip:** name your subfolders so each starts with a *different*
   letter or number — e.g. `spanish`, `medical`, `misc` work great. If two folders
   share a first letter, only one gets the shortcut and the app warns you.
+* **Rename & Copy name** — buttons in the lower bar (or `F2` / `Ctrl+C`).
+  Rename opens a small dialog with the current name filled in; type the new
+  name and press Enter. The extension is kept unless you change it. Copy name
+  puts the filename (not the full path) on your clipboard.
 
 ## What it does *not* do
 
-* Edit, rotate, or rename photos (it *does* auto-orient them for display)
+* Edit or rotate photos (it *does* auto-orient them for display, and can rename the file in place)
 * Preview videos (they're shown as a filename placeholder — still sortable/deletable)
 * Multi-level undo (single-level only)
 
