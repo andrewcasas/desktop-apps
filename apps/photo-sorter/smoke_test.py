@@ -100,6 +100,23 @@ try:
     assert list((tmp / ".trash").iterdir()) == []
     print("delete + undo: OK")
 
+    # Rename b.png -> renamed_b.png (in place; list re-sorts, view follows).
+    app.index = app.images.index("b.png")
+    app._show_current()
+    app._do_rename("renamed_b.png")
+    assert "b.png" not in app.images, app.images
+    assert "renamed_b.png" in app.images, app.images
+    assert (tmp / "renamed_b.png").exists(), "renamed file missing"
+    assert not (tmp / "b.png").exists(), "old file still present"
+    assert app.images[app.index] == "renamed_b.png", app.images[app.index]
+    print("rename: OK")
+
+    # Copy name -> clipboard holds the filename.
+    app._copy_name()
+    root.update()
+    assert root.clipboard_get() == "renamed_b.png", root.clipboard_get()
+    print("copy name: OK")
+
     # --- Back button: tears down the sorter and fires on_back ---
     back_called = []
     app.on_back = lambda: back_called.append(True)

@@ -114,3 +114,26 @@ def move_file(src, dst_folder) -> str:
 def move_file_back(dst, src) -> None:
     """Move ``dst`` back to ``src`` (used by undo)."""
     shutil.move(str(dst), str(src))
+
+
+def rename_file(src, new_name) -> str:
+    """Rename ``src`` to ``new_name`` in place (same folder).
+
+    ``new_name`` is the full new filename including its extension. Raises
+    ValueError for an empty name or one containing a path separator, and
+    FileExistsError if a different file already uses that name. Returns the
+    new path as a string.
+    """
+    src = Path(src)
+    new_name = new_name.strip()
+    if not new_name:
+        raise ValueError("name cannot be empty")
+    if "/" in new_name or "\\" in new_name:
+        raise ValueError("name cannot contain path separators")
+    dst = src.with_name(new_name)
+    if dst == src:
+        return str(src)
+    if dst.exists():
+        raise FileExistsError(f"A file named '{new_name}' already exists")
+    src.rename(dst)
+    return str(dst)

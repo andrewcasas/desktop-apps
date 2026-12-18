@@ -122,6 +122,36 @@ class TestCore(unittest.TestCase):
         self.assertTrue((self.tmp / "a.jpg").exists())
         self.assertFalse((dst_folder / "a.jpg").exists())
 
+    def test_rename_file_in_place(self):
+        self._touch("a.jpg")
+        new = sorter_core.rename_file(self.tmp / "a.jpg", "renamed.jpg")
+        self.assertEqual(Path(new), self.tmp / "renamed.jpg")
+        self.assertTrue((self.tmp / "renamed.jpg").exists())
+        self.assertFalse((self.tmp / "a.jpg").exists())
+
+    def test_rename_file_same_name_is_noop(self):
+        self._touch("a.jpg")
+        new = sorter_core.rename_file(self.tmp / "a.jpg", "a.jpg")
+        self.assertEqual(Path(new), self.tmp / "a.jpg")
+        self.assertTrue((self.tmp / "a.jpg").exists())
+
+    def test_rename_file_refuses_existing(self):
+        self._touch("a.jpg", "b.jpg")
+        with self.assertRaises(FileExistsError):
+            sorter_core.rename_file(self.tmp / "a.jpg", "b.jpg")
+        self.assertTrue((self.tmp / "a.jpg").exists())
+        self.assertTrue((self.tmp / "b.jpg").exists())
+
+    def test_rename_file_rejects_empty(self):
+        self._touch("a.jpg")
+        with self.assertRaises(ValueError):
+            sorter_core.rename_file(self.tmp / "a.jpg", "   ")
+
+    def test_rename_file_rejects_path_separator(self):
+        self._touch("a.jpg")
+        with self.assertRaises(ValueError):
+            sorter_core.rename_file(self.tmp / "a.jpg", "sub/b.jpg")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

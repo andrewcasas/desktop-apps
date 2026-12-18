@@ -186,6 +186,63 @@ class FolderBrowser(tk.Toplevel):
             self.on_done(self.selected)
 
 
+class RenameDialog(tk.Toplevel):
+    """Small dialog to rename the current file in place."""
+
+    def __init__(self, master, current_name, on_ok=None):
+        super().__init__(master)
+        self.on_ok = on_ok
+
+        self.configure(bg=BG)
+        self.title("Rename")
+        self.resizable(False, False)
+        self.transient(master)
+
+        self.columnconfigure(0, weight=1)
+
+        tk.Label(self, text="New name:", bg=BG, fg=FG, anchor="w",
+                 font=("TkDefaultFont", 11)).grid(
+            row=0, column=0, sticky="ew", padx=14, pady=(14, 6))
+
+        self.entry_var = tk.StringVar(value=current_name)
+        self.entry = tk.Entry(self, textvariable=self.entry_var, bg="#2a2a2a",
+                              fg=FG, insertbackground=FG, relief="flat",
+                              font=("TkDefaultFont", 13), width=40)
+        self.entry.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 4))
+        # Pre-select just the stem so typing replaces the name but keeps the
+        # extension (the user can still click past it to edit the suffix too).
+        stem = Path(current_name).stem
+        self.entry.selection_range(0, len(stem))
+        self.entry.icursor(len(stem))
+
+        tk.Label(self, text="Type to replace the highlighted name — the "
+                            "extension stays unless you change it.",
+                 bg=BG, fg="#9a9a9a", anchor="w", font=("TkDefaultFont", 9)).grid(
+            row=2, column=0, sticky="ew", padx=14, pady=(0, 4))
+
+        btns = tk.Frame(self, bg=BG)
+        btns.grid(row=3, column=0, sticky="e", padx=14, pady=(4, 14))
+        _dark_button(btns, "Cancel", self.cancel).pack(side="left", padx=(0, 6))
+        _dark_button(btns, "OK", self.ok, bg=ACCENT, active="#5aa8ff").pack(side="left")
+
+        self.entry.bind("<Return>", lambda e: self.ok())
+        self.entry.bind("<Escape>", lambda e: self.cancel())
+        self.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.entry.focus_set()
+
+    def ok(self):
+        name = self.entry_var.get().strip()
+        if not name:
+            self.entry.focus_set()
+            return
+        self.destroy()
+        if self.on_ok:
+            self.on_ok(name)
+
+    def cancel(self):
+        self.destroy()
+
+
 class PhotoSorterApp:
     def __init__(self, root: tk.Tk, folder: str, images=None, on_back=None):
         self.root = root
@@ -263,6 +320,8 @@ class PhotoSorterApp:
         self.button_frame = tk.Frame(self.container, bg=BG)
         self.button_frame.grid(row=3, column=0, sticky="ew", padx=12, pady=(2, 10))
         _dark_button(self.button_frame, "Back", self._go_back).pack(side="left", padx=(0, 6))
+        _dark_button(self.button_frame, "Rename", self._rename_current).pack(side="left", padx=6)
+        _dark_button(self.button_frame, "Copy name", self._copy_name).pack(side="left", padx=6)
         _dark_button(self.button_frame, "Delete", self._delete_current,
                      bg=DANGER_BG, active=DANGER_ACTIVE).pack(side="left", padx=6)
         _dark_button(self.button_frame, "Undo", self.undo).pack(side="left", padx=6)
@@ -278,6 +337,8 @@ class PhotoSorterApp:
         bind("U", lambda e: self.undo())
         bind("<Delete>", lambda e: self._delete_current())
         bind("<Escape>", lambda e: self.root.destroy())
+        bind("<F2>", lambda e: self._rename_current())
+        bind("<Control-c>", lambda e: self._copy_name())
         bind("<Configure>", lambda e: self._render())
         # Zoom (mouse wheel + keys) and pan (drag).
         self.canvas.bind("<Button-4>", lambda e: self._zoom(ZOOM_STEP))
@@ -506,6 +567,43 @@ class PhotoSorterApp:
         self.index = self.images.index(rel)
         self._show_current()
 
+    # ----------------------------------------------------------- rename & copy
+
+    def _copy_name(self):
+        """Copy the current file's name (e.g. IMG_1234.jpg) to the clipboard."""
+        if not self.images:
+            return
+        name = (self.folder / self.images[self.index]).name
+        self.root.clipboard_clear()
+        self.root.clipboard_append(name)
+        self._flash(f"Copied: {name}")
+
+    def _rename_current(self):
+        """Open the rename dialog for the current file."""
+        if not self.images:
+            return
+        name = (self.folder / self.images[self.index]).name
+        RenameDialog(self.root, name, on_ok=self._do_rename)
+
+    def _do_rename(self, new_name: str):
+        """Rename the current file to ``new_name`` and keep the view on it."""
+        if not self.images:
+            return
+        src = self.folder / self.images[self.index]
+        try:
+            new_path = sorter_core.rename_file(src, new_name)
+        except (ValueError, FileExistsError) as exc:
+            messagebox.showerror("Photo Sorter", str(exc))
+            return
+        except Exception as exc:
+            messagebox.showerror("Photo Sorter", f"Could not rename file:\n{exc}")
+            return
+        new_rel = Path(new_path).relative_to(self.folder).as_posix()
+        self.images[self.index] = new_rel
+        self.images.sort(key=str.lower)
+        self.index = self.images.index(new_rel)
+        self._show_current()
+
     # ----------------------------------------------------------------- status
 
     def _update_top(self):
@@ -521,7 +619,7 @@ class PhotoSorterApp:
             legend = "    ".join(parts)
         else:
             legend = "(no subfolders to sort into)"
-        nav = "←/→ navigate    scroll = zoom    drag = pan    [u] undo    [Del] delete    [Esc] close"
+        nav = "←/→ navigate    scroll = zoom    drag = pan    [F2] rename    [Ctrl+C] copy name    [u] undo    [Del] delete    [Esc] close"
         hint = "Zoom keys: + / − / 0 (fit).  Tip: name subfolders so each starts with a different letter/number."
         text = f"{legend}\n{nav}    {hint}"
         if self.conflicts:
